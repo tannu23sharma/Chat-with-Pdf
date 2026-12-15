@@ -44,6 +44,14 @@ async function createEmbedding(text){
     });
 
     return response.embeddings[0].values;
+};
+
+function consineSimilarity(vecA, vecB){
+    let dotProduct = 0;
+    for(let i = 0; i < vecA.length; i++){
+        dotProduct += vecA[i] * vecB[i];
+    }
+    return dotProduct;
 }
 
 app.get('/', (req,res)=>{
@@ -66,12 +74,20 @@ app.post('/upload',upload.single("pdf"), async (req,res)=>{
 
         const chunks = text.split('\n\n').filter((chunk)=> chunk.trim() != '');
         
-        const embedding = await createEmbedding(chunks[1]);
-        console.log(embedding);
+        const chunkEmbeddings = [];
+        for(const chunk of chunks){
+            const embedding = await createEmbedding(chunk);
+
+            chunkEmbeddings.push({
+                text:chunk,
+                embedding
+            });
+        }
 
         const question = req.body.question;
-        const matchedChunk = chunks.find((chunk)=> chunk.toLowerCase().includes('html'));
-
+        const questionEmbedding = await createEmbedding(question);
+        
+        //const matchedChunk = chunks.find((chunk)=> chunk.toLowerCase().includes('html'));
         // if (!matchedChunk) {
         // return res.json({
         //     question,
@@ -81,10 +97,23 @@ app.post('/upload',upload.single("pdf"), async (req,res)=>{
         // }
 
         // console.log(matchedChunk);
-        // const response = await generateWithFallback(
-        //     `Answer the question using the context: ${matchedChunk} and Question is : ${question}\n`
-        // );
-        //res.send(response.text);
+
+        let bestChunk = null;
+        let bestScore = -Infinity;
+
+        for(const item of chunkEmbeddings){
+            const score = consineSimilarity(questionEmbedding, item.embedding);
+            if(score > bestScore){
+                bestChunk = item.text;
+                bestScore = score;
+            }
+        }
+        console.log(bestScore);
+        console.log(bestChunk);
+        const response = await generateWithFallback(
+             `Answer the question using the context: ${bestChunk} and Question is : ${question}\n`
+        );
+        res.send(response.text);
 
     }catch(err){
         console.log(err);
