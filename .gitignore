@@ -1,0 +1,20 @@
+# Dependencies (matches both root and server/node_modules)
+node_modules/
+
+# Environment variables (matches .env, server/.env, .env.local, etc.)
+.env
+.env.*
+!.env.example
+
+# Temporary uploaded PDFs (ignore contents, keep folder if needed)
+uploads/*
+!uploads/.gitkeep
+
+# Logs & runtime files
+*.log
+npm-debug.log*
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
