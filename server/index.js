@@ -4,7 +4,7 @@ const multer = require('multer')
 const pdfParse = require('pdf-parse')
 const { GoogleGenAI } = require('@google/genai');
 require('dotenv').config();
-
+const lancedb = require('@lancedb/lancedb');
 
 const ai = new GoogleGenAI({
     apiKey: process.env.GEMINI_API_KEY
@@ -35,7 +35,7 @@ async function generateWithFallback(contents) {
 }
 
 const app = express();
-const upload = multer({dest: "uploads/"})
+const upload = multer({dest: "uploads/"});
 
 async function createEmbedding(text){
     const response = await ai.models.embedContent({
@@ -46,13 +46,14 @@ async function createEmbedding(text){
     return response.embeddings[0].values;
 };
 
-function consineSimilarity(vecA, vecB){
-    let dotProduct = 0;
-    for(let i = 0; i < vecA.length; i++){
-        dotProduct += vecA[i] * vecB[i];
-    }
-    return dotProduct;
-}
+// function consineSimilarity(vecA, vecB){
+//     let dotProduct = 0;
+//     for(let i = 0; i < vecA.length; i++){
+//         dotProduct += vecA[i] * vecB[i];
+//     }
+//     return dotProduct;
+// }
+
 
 app.get('/', (req,res)=>{
     res.send("Hello");
@@ -72,20 +73,32 @@ app.post('/upload',upload.single("pdf"), async (req,res)=>{
         const pdfData = await pdfParse(dataBuffer);
         const text = pdfData.text;
 
-        const chunks = text.split('\n\n').filter((chunk)=> chunk.trim() != '');
-        
-        const chunkEmbeddings = [];
-        for(const chunk of chunks){
-            const embedding = await createEmbedding(chunk);
+        if (!text) {
+            return res.status(400).send('Could not extract text from PDF.');
+        }
 
-            chunkEmbeddings.push({
-                text:chunk,
-                embedding
+        const chunks = text.split('\n\n').filter((chunk)=> chunk.trim() != '');
+        // const chunks = [];
+        // for (let i = 0; i < text.length; i += 500) {
+        //     chunks.push(text.slice(i, i + 500));
+        // }
+
+        const records = [];
+        for(const chunk of chunks){
+            const vector = await createEmbedding(chunk);
+
+            records.push({
+                text: chunk,
+                vector
             });
         }
 
+        // Store in local LanceDB
+        const db = await lancedb.connect('./data/lancedb');
+        const table = await db.createTable('pdf_chunks', records, { mode: 'overwrite' });
+
         const question = req.body.question;
-        const questionEmbedding = await createEmbedding(question);
+        //const questionEmbedding = await createEmbedding(question);
         
         //const matchedChunk = chunks.find((chunk)=> chunk.toLowerCase().includes('html'));
         // if (!matchedChunk) {
@@ -98,18 +111,26 @@ app.post('/upload',upload.single("pdf"), async (req,res)=>{
 
         // console.log(matchedChunk);
 
-        let bestChunk = null;
-        let bestScore = -Infinity;
+        // let bestChunk = null;
+        // let bestScore = -Infinity;
 
-        for(const item of chunkEmbeddings){
-            const score = consineSimilarity(questionEmbedding, item.embedding);
-            if(score > bestScore){
-                bestChunk = item.text;
-                bestScore = score;
-            }
-        }
-        console.log(bestScore);
+        // for(const item of chunkEmbeddings){
+        //     const score = consineSimilarity(questionEmbedding, item.embedding);
+        //     if(score > bestScore){
+        //         bestChunk = item.text;
+        //         bestScore = score;
+        //     }
+        // }
+        // console.log(bestScore);
+        // console.log(bestChunk);
+
+        const questionVector = await createEmbedding(question);
+        const results = await table.vectorSearch(questionVector).limit(1).toArray();
+
+        const bestChunk = results[0]?.text;
+        console.log(results[0]?._distance);
         console.log(bestChunk);
+
         const response = await generateWithFallback(
              `Answer the question using the context: ${bestChunk} and Question is : ${question}\n`
         );
