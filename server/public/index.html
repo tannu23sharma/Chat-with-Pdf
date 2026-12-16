@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Chat with PDF</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      background: #0f172a;
+      color: #f8fafc;
+      display: flex;
+      justify-content: center;
+      padding: 2rem 1rem;
+      min-height: 100vh;
+    }
+    .container {
+      width: 100%;
+      max-width: 760px;
+      display: flex;
+      flex-direction: column;
+      gap: 1.25rem;
+    }
+    h1 { font-size: 1.5rem; font-weight: 700; }
+    .card {
+      background: #1e293b;
+      border: 1px solid #334155;
+      border-radius: 12px;
+      padding: 1.25rem;
+    }
+    .row {
+      display: flex;
+      gap: 0.75rem;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    input[type="file"] {
+      flex: 1;
+      color: #cbd5e1;
+      font-size: 0.9rem;
+    }
+    select, input[type="text"] {
+      padding: 0.65rem 0.9rem;
+      border-radius: 8px;
+      border: 1px solid #334155;
+      background: #0f172a;
+      color: #f8fafc;
+      font-size: 0.95rem;
+    }
+    select { min-width: 210px; }
+    input[type="text"] { flex: 1; }
+    input[type="text"]:focus, select:focus {
+      outline: none;
+      border-color: #3b82f6;
+    }
+    button {
+      background: #3b82f6;
+      color: white;
+      border: none;
+      padding: 0.65rem 1.15rem;
+      border-radius: 8px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s;
+    }
+    button:hover { background: #2563eb; }
+    button:disabled { background: #475569; cursor: not-allowed; }
+    .status {
+      margin-top: 0.75rem;
+      font-size: 0.875rem;
+      color: #94a3b8;
+    }
+    .status.ok { color: #4ade80; }
+    .status.err { color: #f87171; }
+    .chat-box {
+      display: flex;
+      flex-direction: column;
+      gap: 0.9rem;
+      height: 420px;
+      overflow-y: auto;
+    }
+    .msg {
+      padding: 0.85rem 1rem;
+      border-radius: 10px;
+      line-height: 1.55;
+      font-size: 0.95rem;
+      white-space: pre-wrap;
+    }
+    .msg.user {
+      background: #2563eb;
+      align-self: flex-end;
+      max-width: 80%;
+    }
+    .msg.bot {
+      background: #0f172a;
+      border: 1px solid #334155;
+      align-self: flex-start;
+      max-width: 90%;
+    }
+    details {
+      margin-top: 0.65rem;
+      font-size: 0.82rem;
+      color: #94a3b8;
+    }
+    summary { cursor: pointer; }
+    .source-chunk {
+      margin-top: 0.45rem;
+      padding: 0.55rem;
+      background: #1e293b;
+      border-radius: 6px;
+      color: #cbd5e1;
+    }
+    .source-label {
+      font-weight: 600;
+      color: #60a5fa;
+      margin-bottom: 0.25rem;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>Chat with PDF</h1>
+
+    <!-- Upload Card -->
+    <div class="card">
+      <div class="row">
+        <input type="file" id="pdfInput" accept="application/pdf" />
+        <button id="uploadBtn">Upload & Index</button>
+      </div>
+      <div id="uploadStatus" class="status">Select a PDF to index it into LanceDB.</div>
+    </div>
+
+    <!-- Chat History -->
+    <div class="card chat-box" id="chatBox">
+      <div class="msg bot">Upload a PDF above (or pick an already indexed document below) and ask a question.</div>
+    </div>
+
+    <!-- Ask Form -->
+    <form class="row" id="askForm">
+      <select id="docSelect" title="Choose which PDF to search">
+        <option value="">All uploaded PDFs</option>
+      </select>
+      <input type="text" id="questionInput" placeholder="Ask a question about your PDF..." required />
+      <button type="submit" id="askBtn">Send</button>
+    </form>
+  </div>
+
+  <script>
+    const pdfInput = document.getElementById('pdfInput');
+    const uploadBtn = document.getElementById('uploadBtn');
+    const uploadStatus = document.getElementById('uploadStatus');
+    const chatBox = document.getElementById('chatBox');
+    const askForm = document.getElementById('askForm');
+    const docSelect = document.getElementById('docSelect');
+    const questionInput = document.getElementById('questionInput');
+    const askBtn = document.getElementById('askBtn');
+
+    // Load indexed PDFs into dropdown on page load and after uploads
+    async function loadDocuments(selectFile = '') {
+      try {
+        const res = await fetch('/documents');
+        if (!res.ok) return;
+        const data = await res.json();
+        const docs = data.documents || [];
+
+        docSelect.innerHTML = '<option value="">All uploaded PDFs</option>';
+        docs.forEach((name) => {
+          const opt = document.createElement('option');
+          opt.value = name;
+          opt.textContent = name;
+          docSelect.appendChild(opt);
+        });
+
+        if (selectFile && docs.includes(selectFile)) {
+          docSelect.value = selectFile;
+        }
+      } catch (err) {
+        console.error('Could not load documents:', err);
+      }
+    }
+
+    function addMessage(text, sender, sources = []) {
+      const div = document.createElement('div');
+      div.className = `msg ${sender}`;
+      div.textContent = text;
+
+      if (sources.length) {
+        const details = document.createElement('details');
+        const summary = document.createElement('summary');
+        summary.textContent = `View ${sources.length} cited source(s)`;
+        details.appendChild(summary);
+
+        sources.forEach((src) => {
+          const chunkDiv = document.createElement('div');
+          chunkDiv.className = 'source-chunk';
+
+          const label = document.createElement('div');
+          label.className = 'source-label';
+          label.textContent = src.fileName
+            ? `${src.fileName} — Chunk ${src.chunk}`
+            : `Chunk ${src.chunk}`;
+
+          const body = document.createElement('div');
+          body.textContent = (src.text || '').trim();
+
+          chunkDiv.appendChild(label);
+          chunkDiv.appendChild(body);
+          details.appendChild(chunkDiv);
+        });
+
+        div.appendChild(details);
+      }
+
+      chatBox.appendChild(div);
+      chatBox.scrollTop = chatBox.scrollHeight;
+      return div;
+    }
+
+    uploadBtn.addEventListener('click', async () => {
+      const file = pdfInput.files[0];
+      if (!file) {
+        uploadStatus.textContent = 'Please select a PDF file first.';
+        uploadStatus.className = 'status err';
+        return;
+      }
+
+      const formData = new FormData();
+      formData.append('pdf', file);
+
+      uploadBtn.disabled = true;
+      uploadStatus.textContent = `Indexing "${file.name}"...`;
+      uploadStatus.className = 'status';
+
+      try {
+        const res = await fetch('/upload', { method: 'POST', body: formData });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Upload failed');
+
+        uploadStatus.textContent = data.message;
+        uploadStatus.className = 'status ok';
+        pdfInput.value = '';
+        await loadDocuments(data.fileName || file.name);
+        questionInput.focus();
+      } catch (err) {
+        uploadStatus.textContent = err.message;
+        uploadStatus.className = 'status err';
+      } finally {
+        uploadBtn.disabled = false;
+      }
+    });
+
+    askForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const question = questionInput.value.trim();
+      if (!question) return;
+
+      const selectedFile = docSelect.value;
+      addMessage(question, 'user');
+      questionInput.value = '';
+      askBtn.disabled = true;
+      const loadingMsg = addMessage('Searching PDF and generating answer...', 'bot');
+
+      try {
+        const payload = selectedFile
+          ? { question, fileName: selectedFile }
+          : { question };
+
+        const res = await fetch('/ask', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        loadingMsg.remove();
+
+        if (!res.ok) throw new Error(data.error || 'Failed to get answer');
+        addMessage(data.answer, 'bot', data.sources || []);
+      } catch (err) {
+        loadingMsg.textContent = `Error: ${err.message}`;
+      } finally {
+        askBtn.disabled = false;
+        questionInput.focus();
+      }
+    });
+
+    loadDocuments();
+  </script>
+</body>
+</html>
