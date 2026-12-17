@@ -5,6 +5,7 @@ const pdfParse = require('pdf-parse')
 const { GoogleGenAI } = require('@google/genai');
 require('dotenv').config();
 const lancedb = require('@lancedb/lancedb');
+const cors = require('cors');
 
 const ai = new GoogleGenAI({
     apiKey: process.env.GEMINI_API_KEY
@@ -37,6 +38,7 @@ async function generateWithFallback(contents) {
 const app = express();
 app.use(express.json());
 app.use(express.static('public'));
+app.use(cors());
 const upload = multer({dest: "uploads/"});
 
 async function createEmbedding(text){
